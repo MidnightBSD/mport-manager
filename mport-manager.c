@@ -41,7 +41,6 @@
 #define NAME "MidnightBSD Package Manager"
 #define ICONFILE "/usr/local/share/mport/icon.png"
 #define MPORT_LOCAL_PKG_PATH "/var/db/mport/downloads"
-#define MPORT_MANAGER_MAX_DEPENDENCY_DEPTH 64
 
 GtkWidget *window;
 GtkWidget *search; /* textboxes */
@@ -145,10 +144,14 @@ static void create_installed_tree(void);
 static void maintenance_autoremove_clicked(GtkButton *button, GtkWindow *parent);
 static void maintenance_clean_clicked(GtkButton *button, GtkWindow *parent);
 static void maintenance_verify_clicked(GtkButton *button, GtkWindow *parent);
+static void maintenance_verify_dependencies_clicked(GtkButton *button, GtkWindow *parent);
 static void maintenance_mirror_clicked(GtkButton *button, GtkWindow *parent);
+static void maintenance_install_file_clicked(GtkButton *button, GtkWindow *parent);
 static void maintenance_import_clicked(GtkButton *button, GtkWindow *parent);
 static void maintenance_export_clicked(GtkButton *button, GtkWindow *parent);
 static void installed_audit_button_clicked(GtkButton *button, GtkWidget *parent);
+static void installed_update_button_clicked(GtkButton *button, GtkWidget *parent);
+static void installed_annotations_button_clicked(GtkButton *button, GtkWidget *parent);
 static void on_import_response(GtkNativeDialog *dialog, int response_id, gpointer user_data);
 
 static void
@@ -259,7 +262,7 @@ static gint run_dialog_sync(GtkDialog *dialog);
 static int delete(const char *);
 static int install(mportInstance *, const char *);
 static int install_depends(mportInstance *mport, const char *packageName, const char *version, mportAutomatic automatic, gchar **error);
-static int install_depends_limited(mportInstance *mport, const char *packageName, const char *version, mportAutomatic automatic, unsigned int depth, gchar **error);
+static void set_install_error(gchar **error, const char *msg);
 static mportIndexEntry ** lookupIndex(mportInstance *, const char *);
 static int lock(mportInstance *mport, const char *packageName);
 static int unlock(mportInstance *mport, const char *packageName);
@@ -403,6 +406,12 @@ activate(GtkApplication *app, gpointer user_data)
 	g_signal_connect(G_OBJECT(auditButton), "clicked",
 	                 G_CALLBACK(installed_audit_button_clicked),
 	                 (gpointer) window);
+	GtkWidget *updateSelectedButton = gtk_button_new_with_mnemonic("Update _Selected");
+	g_signal_connect(G_OBJECT(updateSelectedButton), "clicked",
+	                 G_CALLBACK(installed_update_button_clicked), (gpointer) window);
+	GtkWidget *annotationsButton = gtk_button_new_with_mnemonic("_Annotations");
+	g_signal_connect(G_OBJECT(annotationsButton), "clicked",
+	                 G_CALLBACK(installed_annotations_button_clicked), (gpointer) window);
 
 	// create installed box
 	GtkWidget *installedBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 5);
@@ -413,6 +422,8 @@ activate(GtkApplication *app, gpointer user_data)
     gtk_box_append(GTK_BOX(buttonBox), lockButton);
     gtk_box_append(GTK_BOX(buttonBox), unlockButton);
     gtk_box_append(GTK_BOX(buttonBox), auditButton);
+	gtk_box_append(GTK_BOX(buttonBox), updateSelectedButton);
+	gtk_box_append(GTK_BOX(buttonBox), annotationsButton);
 	gtk_widget_set_hexpand(removeInstalledAppButton, TRUE);
 	gtk_widget_set_hexpand(lockButton, TRUE);
 	gtk_widget_set_hexpand(unlockButton, TRUE);
@@ -421,6 +432,8 @@ activate(GtkApplication *app, gpointer user_data)
 	register_action_widget(lockButton);
 	register_action_widget(unlockButton);
 	register_action_widget(auditButton);
+	register_action_widget(updateSelectedButton);
+	register_action_widget(annotationsButton);
 	gtk_box_append(GTK_BOX(installedBox), buttonBox);
 
 
@@ -465,10 +478,16 @@ activate(GtkApplication *app, gpointer user_data)
 	GtkWidget *verifyBtn = gtk_button_new_with_label("Verify Package Integrity");
 	g_signal_connect(G_OBJECT(verifyBtn), "clicked", G_CALLBACK(maintenance_verify_clicked), window);
 	gtk_box_append(GTK_BOX(maintenanceBox), verifyBtn);
+	GtkWidget *verifyDepsBtn = gtk_button_new_with_label("Check Dependencies and Shared Libraries");
+	g_signal_connect(G_OBJECT(verifyDepsBtn), "clicked", G_CALLBACK(maintenance_verify_dependencies_clicked), window);
+	gtk_box_append(GTK_BOX(maintenanceBox), verifyDepsBtn);
 
 	GtkWidget *mirrorBtn = gtk_button_new_with_label("Detect & Select Fastest Mirror");
 	g_signal_connect(G_OBJECT(mirrorBtn), "clicked", G_CALLBACK(maintenance_mirror_clicked), window);
 	gtk_box_append(GTK_BOX(maintenanceBox), mirrorBtn);
+	GtkWidget *installFileBtn = gtk_button_new_with_label("Install Package File...");
+	g_signal_connect(G_OBJECT(installFileBtn), "clicked", G_CALLBACK(maintenance_install_file_clicked), window);
+	gtk_box_append(GTK_BOX(maintenanceBox), installFileBtn);
 
 	GtkWidget *importBtn = gtk_button_new_with_label("Import Package List (Bulk Install)...");
 	g_signal_connect(G_OBJECT(importBtn), "clicked", G_CALLBACK(maintenance_import_clicked), window);
@@ -481,7 +500,9 @@ activate(GtkApplication *app, gpointer user_data)
 	register_action_widget(autoremoveBtn);
 	register_action_widget(cleanBtn);
 	register_action_widget(verifyBtn);
+	register_action_widget(verifyDepsBtn);
 	register_action_widget(mirrorBtn);
+	register_action_widget(installFileBtn);
 	register_action_widget(importBtn);
 	register_action_widget(exportBtn);
 
@@ -1450,7 +1471,10 @@ install(mportInstance *mport, const char *packageName)
 static int
 install_depends(mportInstance *mport, const char *packageName, const char *version, mportAutomatic automatic, gchar **error)
 {
-        return install_depends_limited(mport, packageName, version, automatic, 0, error);
+	int result = mport_install(mport, packageName, version, NULL, automatic);
+	if (result != MPORT_OK)
+		set_install_error(error, mport_err_string());
+	return result;
 }
 
 /*
@@ -1466,6 +1490,7 @@ set_install_error(gchar **error, const char *msg)
 		*error = g_strdup(msg != NULL ? msg : "unknown error");
 }
 
+#if 0 /* Dependency traversal belongs to libmport's mport_install(). */
 static int
 install_depends_limited(mportInstance *mport, const char *packageName, const char *version, mportAutomatic automatic, unsigned int depth, gchar **error)
 {
@@ -1556,6 +1581,7 @@ install_depends_limited(mportInstance *mport, const char *packageName, const cha
 		g_print("Exiting install_depends for package: %s\n", packageName);
         return (MPORT_OK);
 }
+#endif
 
 static int
 delete(const char *packageName)
@@ -2537,6 +2563,24 @@ maintenance_verify_clicked(GtkButton *button, GtkWindow *parent)
 }
 
 static void
+maintenance_verify_dependencies_clicked(GtkButton *button, GtkWindow *parent)
+{
+	if (!begin_operation())
+		return;
+	int deps = mport_check_missing_depends(mport);
+	int libs = mport_check_missing_shlibs(mport);
+	if (deps < 0 || libs < 0) {
+		append_log_message(mport_err_string());
+		msgbox(parent, mport_err_string());
+	} else {
+		g_autofree gchar *message = g_strdup_printf("Missing dependencies: %d\nMissing shared libraries: %d", deps, libs);
+		append_log_message(message);
+		msgbox_modal(parent, "Dependency Verification", "_Close", message);
+	}
+	end_operation();
+}
+
+static void
 maintenance_mirror_clicked(GtkButton *button, GtkWindow *parent)
 {
 	mportMirrorEntry **mirrorEntry = NULL;
@@ -2546,6 +2590,18 @@ maintenance_mirror_clicked(GtkButton *button, GtkWindow *parent)
 	if (!begin_operation())
 		return;
 
+	append_log_message("Detecting fastest mirror...");
+	if (mport_index_select_fastest_mirror(mport) != MPORT_OK) {
+		append_log_message(mport_err_string());
+		msgbox(parent, mport_err_string());
+	} else {
+		append_log_message("Fastest mirror selected.");
+		msgbox(parent, "Fastest mirror selected.");
+	}
+	end_operation();
+	return;
+
+#if 0 /* Mirror selection belongs to libmport. */
 	append_log_message("Detecting fastest mirror...");
 
 	if (mport_index_mirror_list(mport, &mirrorEntry) != MPORT_OK) {
@@ -2631,6 +2687,43 @@ maintenance_mirror_clicked(GtkButton *button, GtkWindow *parent)
 	}
 
 	end_operation();
+#endif
+}
+
+static void
+on_install_file_response(GtkNativeDialog *dialog, int response_id, gpointer user_data)
+{
+	if (response_id == GTK_RESPONSE_ACCEPT) {
+		GFile *file = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dialog));
+		char *path = file == NULL ? NULL : g_file_get_path(file);
+		if (file != NULL)
+			g_object_unref(file);
+		if (path == NULL) {
+			msgbox(GTK_WINDOW(user_data), "No valid package file was selected.");
+		} else if (mport_install_primative(mport, path, NULL, MPORT_EXPLICIT) != MPORT_OK) {
+			append_log_message(mport_err_string());
+			msgbox(GTK_WINDOW(user_data), mport_err_string());
+		} else {
+			append_log_message("Package file installed successfully.");
+			reload_installed();
+			reload_updates();
+			refresh_stats();
+		}
+		g_free(path);
+	}
+	g_object_unref(dialog);
+	end_operation();
+}
+
+static void
+maintenance_install_file_clicked(GtkButton *button, GtkWindow *parent)
+{
+	if (!begin_operation())
+		return;
+	GtkFileChooserNative *native = gtk_file_chooser_native_new("Install Package File", parent,
+	    GTK_FILE_CHOOSER_ACTION_OPEN, "_Install", "_Cancel");
+	g_signal_connect(native, "response", G_CALLBACK(on_install_file_response), parent);
+	gtk_native_dialog_show(GTK_NATIVE_DIALOG(native));
 }
 
 static void
@@ -2740,6 +2833,57 @@ maintenance_export_clicked(GtkButton *button, GtkWindow *parent)
 
 	g_signal_connect(native, "response", G_CALLBACK(on_export_response), parent);
 	gtk_native_dialog_show(GTK_NATIVE_DIALOG(native));
+}
+
+static void
+installed_update_button_clicked(GtkButton *button, GtkWidget *parent)
+{
+	if (!begin_operation())
+		return;
+	if (selectedInstalled[0] == '\0') {
+		msgbox(GTK_WINDOW(parent), "Select a package to update.");
+	} else if (mport_update(mport, selectedInstalled) != MPORT_OK) {
+		append_log_message(mport_err_string());
+		msgbox(GTK_WINDOW(parent), mport_err_string());
+	} else {
+		append_log_message("Selected package updated.");
+		reload_installed();
+		reload_updates();
+		refresh_stats();
+	}
+	end_operation();
+}
+
+static void
+installed_annotations_button_clicked(GtkButton *button, GtkWidget *parent)
+{
+	char **tags = NULL;
+	int count = 0;
+	GString *text;
+	if (!begin_operation())
+		return;
+	if (selectedInstalled[0] == '\0') {
+		msgbox(GTK_WINDOW(parent), "Select a package to view annotations.");
+		end_operation();
+		return;
+	}
+	if (mport_annotation_list(mport, selectedInstalled, &tags, &count) != MPORT_OK) {
+		msgbox(GTK_WINDOW(parent), mport_err_string());
+		end_operation();
+		return;
+	}
+	text = g_string_new(count == 0 ? "No annotations." : "");
+	for (int i = 0; i < count; i++) {
+		char *value = NULL;
+		if (mport_annotation_get(mport, selectedInstalled, tags[i], &value) == MPORT_OK)
+			g_string_append_printf(text, "%s: %s\n", tags[i], value == NULL ? "" : value);
+		free(value);
+		free(tags[i]);
+	}
+	free(tags);
+	msgbox_modal(GTK_WINDOW(parent), "Package Annotations", "_Close", text->str);
+	g_string_free(text, TRUE);
+	end_operation();
 }
 
 static void
