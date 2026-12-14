@@ -51,7 +51,8 @@ make DESTDIR=/tmp/mport-manager-stage install
 ## Runtime requirements
 
 - GTK 4
-- `libmport` 2.7.4 or newer (0.3.0 was primarily tested with 2.7.9)
+- `libmport` 2.7.4 or newer (0.3.0 was primarily tested with 2.7.9);
+  target libmport 2.8.x or newer for all new work going forward
 - Polkit/pkexec; `polkit-gnome` is used for graphical authentication in
   Midnight Workspace
 
@@ -62,8 +63,10 @@ pkexec /usr/local/bin/mport-manager
 ```
 
 Do not run package-mutating UI flows as part of routine verification. They
-affect the host package database. A graphical run also needs an active Polkit
-login session; see the README for plain-X11/ConsoleKit details.
+affect the host package database. This also applies to Maintenance actions:
+autoremove, cache cleanup, package import/export, and fastest-mirror selection
+(which writes the `mirror_region` setting). A graphical run also needs an
+active Polkit login session; see the README for plain-X11/ConsoleKit details.
 
 ## Architecture and editing guidance
 
@@ -71,6 +74,12 @@ login session; see the README for plain-X11/ConsoleKit details.
 message, confirmation, selection, and progress callbacks, and loads the
 package index. If index loading fails, the application deliberately falls back
 to installed-package-only mode.
+
+Before creating the mport instance, `main` sets `MPORT_GUI=1`. This is a
+libmport GUI-context hint used to avoid stopping services until triggers are
+implemented; preserve it unless the corresponding libmport behavior is changed
+and verified. When investigating libmport behavior, compare the installed
+library and headers with the matching local source revision when available.
 
 The `GtkStack` currently provides five views: Available Software, Installed
 Software, Updates, Stats, and Maintenance. Installed-package actions share
