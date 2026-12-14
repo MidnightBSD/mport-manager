@@ -94,7 +94,7 @@ struct stats_detail stats;
 /*
  * Installed Software Tab's selected name
  */
-char selectedInstalled[256] = {'\0'};
+char selectedInstalled[512] = {'\0'};
 char selectedInstalledVersion[32] = {'\0'};
 
 enum
@@ -843,6 +843,7 @@ available_row_click_handler(GtkTreeView *treeView, GtkTreePath *path, GtkTreeVie
 					gtk_label_set_text(GTK_LABEL(detail.label), (*indexEntries)->comment ? (*indexEntries)->comment : "");
 					gtk_label_set_text(GTK_LABEL(detail.labelVersion), (*indexEntries)->version);
 					gtk_label_set_text(GTK_LABEL(detail.labelName), (*indexEntries)->pkgname ? (*indexEntries)->pkgname : "");
+					gtk_widget_set_tooltip_text(detail.labelName, (*indexEntries)->pkgname ? (*indexEntries)->pkgname : "");
 					gtk_label_set_text(GTK_LABEL(detail.labelLicense), (*indexEntries)->license ? (*indexEntries)->license : "");
 					gtk_label_set_text(GTK_LABEL(detail.labelType), (*indexEntries)->type == MPORT_TYPE_SYSTEM ? "System" : "Application");
 
@@ -1048,6 +1049,7 @@ create_detail_box(GtkWidget *parent)
 	// setup right side
 	gtk_box_set_homogeneous(GTK_BOX(rightBox), FALSE);
 	gtk_label_set_justify(GTK_LABEL(detail.label), GTK_JUSTIFY_LEFT);
+	gtk_label_set_ellipsize(GTK_LABEL(detail.labelName), PANGO_ELLIPSIZE_END);
 	gtk_label_set_xalign(GTK_LABEL(detail.label), 0.0);  // Left align the label
 	gtk_box_append(GTK_BOX(rightBox), detail.label);
 
@@ -1180,6 +1182,7 @@ clear_details(void)
 	gtk_label_set_text(GTK_LABEL(detail.label), "");
 	gtk_label_set_text(GTK_LABEL(detail.labelVersion), "");
 	gtk_label_set_text(GTK_LABEL(detail.labelName), "");
+	gtk_widget_set_tooltip_text(detail.labelName, "");
 	gtk_label_set_text(GTK_LABEL(detail.labelLicense), "");
 	gtk_label_set_text(GTK_LABEL(detail.labelType), "");
 }
